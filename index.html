@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Animator Kartun 3D</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,sans-serif;background:#16171d;color:#ece9e1;display:flex;flex-direction:column}
+header{position:sticky;top:0;z-index:5;padding:12px 14px;background:#20222b;border-bottom:2px solid #f5a524;font-weight:700;font-size:16px}
+.main{flex:1;display:flex;flex-direction:column;gap:10px;padding:10px}
+.panel{background:#20222b;border-radius:12px;padding:10px;display:flex;flex-direction:column;min-height:0}
+.panel h3{margin:0 0 8px;font-size:13px;font-weight:600;color:#f5a524;display:flex;justify-content:space-between;align-items:center;gap:8px}
+textarea{width:100%;height:36vh;resize:vertical;background:#0f1015;color:#b8f0d0;border:1px solid #2f3240;border-radius:8px;padding:10px;font-family:ui-monospace,Menlo,monospace;font-size:14px;line-height:1.5}
+.stage{height:40vh;display:flex;align-items:center;justify-content:center;background:#000;border-radius:8px;overflow:hidden}
+.stage canvas,.stage video{max-width:100%;max-height:100%;display:block}
+#vid{display:none}
+.scrub{display:flex;gap:8px;align-items:center;margin-top:8px}
+.scrub input{flex:1}
+.scrub span{font-size:12px;color:#a7a59c;min-width:70px;text-align:right}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:10px;background:#20222b;border-radius:12px}
+label{font-size:12px;color:#a7a59c;display:flex;flex-direction:column;gap:4px}
+select,input[type=number],input[type=color]{width:100%;background:#0f1015;color:#ece9e1;border:1px solid #2f3240;border-radius:7px;padding:8px;font-size:14px}
+input[type=color]{height:38px;padding:3px}
+input[type=range]{accent-color:#f5a524}
+button{background:#f5a524;color:#16171d;border:0;border-radius:9px;padding:12px 10px;font-size:14px;font-weight:700;cursor:pointer}
+button.ghost{background:#2f3240;color:#ece9e1}
+button:disabled{opacity:.4;cursor:default}
+.wide{grid-column:1/-1}
+#status{font-size:12px;color:#a7a59c;min-height:16px;grid-column:1/-1}
+#status.err{color:#ff8a8a}
+button:focus-visible,select:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #f5a524;outline-offset:2px}
+@media(min-width:760px){
+  body{height:100vh}
+  .main{flex-direction:row;min-height:0}
+  .col{display:flex;flex-direction:column;flex:1;gap:10px;min-width:0}
+  textarea{height:100%}
+  .stage{flex:1;height:auto}
+  .panel{flex:1}
+  .opts{grid-template-columns:repeat(6,1fr);align-items:end}
+  #status{grid-column:1/-1}
+}
+</style>
+</head>
+<body>
+<header>Animator Kartun 3D</header>
+
+<div class="main">
+  <div class="col">
+    <section class="panel">
+      <h3>Kode <button class="ghost" id="simpanKode" style="padding:6px 10px;font-size:12px">Simpan kode</button></h3>
+      <textarea id="kode" spellcheck="false"></textarea>
+    </section>
+  </div>
+
+  <div class="col">
+    <section class="panel">
+      <h3>Hasil</h3>
+      <div class="stage">
+        <canvas id="cv"></canvas>
+        <video id="vid" controls loop playsinline></video>
+      </div>
+      <div class="scrub" id="scrubBar">
+        <button class="ghost" id="putar" style="padding:8px 12px">Jeda</button>
+        <input id="waktu" type="range" min="0" max="1000" value="0">
+        <span id="waktuLabel">0.0 / 0.0 dtk</span>
+      </div>
+    </section>
+  </div>
+</div>
+
+<div class="opts">
+  <label>Rasio
+    <select id="rasio">
+      <option value="16:9">16:9</option>
+      <option value="9:16">9:16</option>
+      <option value="1:1">1:1</option>
+      <option value="4:3">4:3</option>
+    </select>
+  </label>
+  <label>Durasi (detik)
+    <input id="durasi" type="number" min="1" step="0.5" value="6">
+  </label>
+  <label>FPS
+    <select id="fps">
+      <option value="30">30</option>
+      <option value="60">60</option>
+    </select>
+  </label>
+  <label>Tipe file
+    <select id="tipe">
+      <option value="mp4">MP4</option>
+      <option value="webm">WebM</option>
+    </select>
+  </label>
+  <button id="jalan" class="ghost">Jalankan</button>
+  <button id="render">Render</button>
+  <button id="simpan" class="wide" disabled>Simpan video ke Download</button>
+  <div id="status"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const cv = $("cv"), vid = $("vid"), kode = $("kode"), st = $("status");
+const RES = {"16:9":[960,540], "9:16":[540,960], "1:1":[720,720], "4:3":[800,600]};
+const KUNCI = "animator-kartun-kode";
+
+const CONTOH = `tambah("kucing", {bentuk:"karakter", warna:"#ff9a3c", x:-3});
+tambah("bola", {bentuk:"bola", warna:"#3cb6ff", x:3});
+tambah("kotak", {bentuk:"kotak", warna:"#8e6cff", x:0, z:-2});
+
+pada(0).pindah("kucing", {x:0}, 2);
+pada(2).lompat("kucing", 1.5, 1);
+pada(3).putar("bola", 360, 2);
+pada(3).pindah("bola", {x:-3}, 2);
+pada(4).putar("kotak", 720, 2);
+pada(5).skala("kotak", 1.6, 1);`;
+
+// Muat kode terakhir yang disimpan, kalau ada
+kode.value = localStorage.getItem(KUNCI) || CONTOH;
+
+// ---------- Scene ----------
+const ren = new THREE.WebGLRenderer({canvas: cv, antialias: true});
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#bfe9ff");
+const cam = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+cam.position.set(0, 3, 9);
+cam.lookAt(0, 1, 0);
+scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+sun.position.set(3, 6, 4);
+scene.add(sun);
+const tanah = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.MeshToonMaterial({color: "#9fd98a"}));
+tanah.rotation.x = -Math.PI / 2;
+scene.add(tanah);
+
+function setRasio() {
+  const [w, h] = RES[$("rasio").value];
+  cv.width = w; cv.height = h;
+  ren.setSize(w, h, false);
+  cam.aspect = w / h;
+  cam.updateProjectionMatrix();
+}
+
+function buatBentuk(b, warna) {
+  const g = new THREE.Group();
+  const m = new THREE.MeshToonMaterial({color: warna});
+  const add = (geo, mat, x = 0, y = 0, z = 0) => {
+    const me = new THREE.Mesh(geo, mat);
+    me.position.set(x, y, z);
+    g.add(me);
+  };
+  if (b === "bola") add(new THREE.SphereGeometry(0.6, 24, 16), m, 0, 0.6, 0);
+  else if (b === "kerucut") add(new THREE.ConeGeometry(0.6, 1.2, 24), m, 0, 0.6, 0);
+  else if (b === "silinder") add(new THREE.CylinderGeometry(0.5, 0.5, 1.2, 24), m, 0, 0.6, 0);
+  else if (b === "karakter") {
+    const putih = new THREE.MeshBasicMaterial({color: "#ffffff"});
+    const hitam = new THREE.MeshBasicMaterial({color: "#111111"});
+    add(new THREE.SphereGeometry(0.6, 24, 16), m, 0, 0.6, 0);
+    add(new THREE.SphereGeometry(0.15, 12, 8), putih, -0.22, 0.85, 0.5);
+    add(new THREE.SphereGeometry(0.15, 12, 8), putih, 0.22, 0.85, 0.5);
+    add(new THREE.SphereGeometry(0.07, 8, 6), hitam, -0.22, 0.85, 0.63);
+    add(new THREE.SphereGeometry(0.07, 8, 6), hitam, 0.22, 0.85, 0.63);
+  } else add(new THREE.BoxGeometry(1, 1, 1), m, 0, 0.5, 0);
+  return g;
+}
+
+// ---------- Parser kode -> timeline ----------
+let objs = {}, byName = {}, durasiKode = 0;
+
+function kompilasi() {
+  for (const n in objs) scene.remove(objs[n].g);
+  objs = {}; byName = {}; durasiKode = 0;
+
+  const tambah = (nama, o = {}) => {
+    const g = buatBentuk(o.bentuk || "kotak", o.warna || "#ff6b6b");
+    const base = {x: o.x || 0, y: o.y || 0, z: o.z || 0};
+    g.position.set(base.x, base.y, base.z);
+    scene.add(g);
+    objs[nama] = {g, base};
+    byName[nama] = [];
+  };
+
+  const pada = t => {
+    if (typeof t !== "number") throw new Error("pada() butuh angka detik");
+    const tb = (n, tipe, d, extra) => {
+      if (!objs[n]) throw new Error(`Objek "${n}" belum dibuat dengan tambah()`);
+      byName[n].push({mulai: t, dur: Math.max(0, d || 0), tipe, ...extra});
+    };
+    return {
+      pindah: (n, to, d = 1) => tb(n, "pindah", d, {to}),
+      putar: (n, deg, d = 1) => tb(n, "putar", d, {deg}),
+      lompat: (n, tinggi, d = 1) => tb(n, "lompat", d, {tinggi}),
+      skala: (n, nilai, d = 1) => tb(n, "skala", d, {nilai})
+    };
+  };
+
+  new Function("tambah", "pada", kode.value)(tambah, pada);
+
+  for (const n in byName) {
+    byName[n].sort((a, b) => a.mulai - b.mulai);
+    for (const a of byName[n]) durasiKode = Math.max(durasiKode, a.mulai + a.dur);
+  }
+}
+
+// Keadaan objek pada detik t, dihitung dengan memutar ulang aksinya berurutan
+function stateAt(n, t) {
+  const o = objs[n];
+  const c = {x: o.base.x, y: o.base.y, z: o.base.z, ry: 0, s: 1};
+  let lompat = 0;
+  for (const a of byName[n]) {
+    if (t < a.mulai) break;
+    const from = {...c};
+    const p = a.dur > 0 ? Math.min(1, (t - a.mulai) / a.dur) : 1;
+    const e = p * p * (3 - 2 * p);
+    if (a.tipe === "pindah") {
+      for (const k in a.to) c[k] = from[k] + (a.to[k] - from[k]) * e;
+    } else if (a.tipe === "putar") {
+      c.ry = from.ry + a.deg * Math.PI / 180 * e;
+    } else if (a.tipe === "skala") {
+      c.s = from.s + (a.nilai - from.s) * e;
+    } else if (a.tipe === "lompat") {
+      if (p < 1) lompat = Math.sin(p * Math.PI) * a.tinggi;
+    }
+  }
+  c.y += lompat;
+  return c;
+}
+
+function gambarPada(t) {
+  for (const n in objs) {
+    const s = stateAt(n, t);
+    const g = objs[n].g;
+    g.position.set(s.x, s.y, s.z);
+    g.rotation.y = s.ry;
+    g.scale.setScalar(s.s);
+  }
+  ren.render(scene, cam);
+}
+
+// ---------- Preview dengan slider waktu ----------
+let playing = true, tJeda = 0, t0 = performance.now(), recording = false;
+
+function durasiPreview() { return Math.max(durasiKode, 0.5); }
+
+function tampilCanvas() {
+  vid.style.display = "none";
+  cv.style.display = "block";
+  $("scrubBar").style.display = "flex";
+}
+
+function updateLabel(t) {
+  $("waktuLabel").textContent = `${t.toFixed(1)} / ${durasiPreview().toFixed(1)} dtk`;
+}
+
+function jalankanPreview() {
+  try {
+    setRasio();
+    kompilasi();
+    t0 = performance.now();
+    playing = true;
+    $("putar").textContent = "Jeda";
+    tampilCanvas();
+    setStatus("Preview berjalan. Geser slider untuk memeriksa adegan, lalu klik Render.");
+  } catch (e) {
+    setStatus("Error: " + e.message, true);
+  }
+}
+
+function setStatus(teks, err = false) {
+  st.className = err ? "err" : "";
+  st.textContent = teks;
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (recording) return;
+  if (!durasiKode) return;
+  const dur = durasiPreview();
+  let t;
+  if (playing) {
+    t = ((performance.now() - t0) / 1000) % dur;
+    $("waktu").value = Math.round(t / dur * 1000);
+  } else {
+    t = $("waktu").value / 1000 * dur;
+  }
+  tJeda = t;
+  updateLabel(t);
+  gambarPada(t);
+}
+
+$("putar").onclick = () => {
+  if (playing) {
+    playing = false;
+    $("putar").textContent = "Putar";
+  } else {
+    playing = true;
+    t0 = performance.now() - tJeda / durasiPreview() * 0 - tJeda * 1000;
+    $("putar").textContent = "Jeda";
+  }
+};
+$("waktu").oninput = () => {
+  playing = false;
+  $("putar").textContent = "Putar";
+};
+
+// ---------- Render ke video ----------
+function render() {
+  if (recording) return;
+  try {
+    kompilasi();
+  } catch (e) {
+    setStatus("Error: " + e.message, true);
+    return;
+  }
+  setRasio();
+  const dur = parseFloat($("durasi").value) || durasiKode || 3;
+  const fps = +$("fps").value;
+  const diminta = $("tipe").value;
+  const pilihan = diminta === "mp4"
+    ? ["video/mp4", "video/webm;codecs=vp9", "video/webm"]
+    : ["video/webm;codecs=vp9", "video/webm"];
+  const mime = pilihan.find(x => MediaRecorder.isTypeSupported(x)) || "";
+  const ext = mime.startsWith("video/mp4") ? "mp4" : "webm";
+  const catatan = (diminta === "mp4" && ext !== "mp4") ? " MP4 tidak didukung browser ini, jadi memakai WebM." : "";
+
+  const stream = cv.captureStream(fps);
+  const rec = new MediaRecorder(stream, mime ? {mimeType: mime} : {});
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  rec.onstop = () => {
+    recording = false;
+    $("render").disabled = false;
+    const blob = new Blob(chunks, {type: mime || "video/webm"});
+    if (vid.src) URL.revokeObjectURL(vid.src);
+    vid.src = URL.createObjectURL(blob);
+    vid.dataset.ext = ext;
+    cv.style.display = "none";
+    vid.style.display = "block";
+    $("scrubBar").style.display = "none";
+    $("simpan").disabled = false;
+    setStatus(`Render selesai (${dur} detik, ${ext.toUpperCase()}).${catatan} Klik "Simpan video" untuk menyimpan ke Download.`);
+  };
+
+  recording = true;
+  $("render").disabled = true;
+  $("simpan").disabled = true;
+  setStatus("Merender...");
+  tampilCanvas();
+  $("scrubBar").style.display = "none";
+  rec.start();
+  const mulai = performance.now();
+  const frame = () => {
+    const t = (performance.now() - mulai) / 1000;
+    if (t >= dur) {
+      gambarPada(dur);
+      rec.stop();
+      return;
+    }
+    gambarPada(t);
+    requestAnimationFrame(frame);
+  };
+  frame();
+}
+
+// ---------- Simpan video dan kode ----------
+function simpanVideo() {
+  if (!vid.src) return;
+  const a = document.createElement("a");
+  a.href = vid.src;
+  a.download = "animasi-" + Date.now() + "." + (vid.dataset.ext || "webm");
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setStatus("Video disimpan ke folder Download di memori internal.");
+}
+
+function simpanKode() {
+  localStorage.setItem(KUNCI, kode.value);
+  setStatus("Kode proyek tersimpan. Akan dimuat otomatis saat dibuka lagi.");
+}
+
+// ---------- Event ----------
+$("jalan").onclick = jalankanPreview;
+$("render").onclick = render;
+$("simpan").onclick = simpanVideo;
+$("simpanKode").onclick = simpanKode;
+$("rasio").onchange = setRasio;
+
+setRasio();
+jalankanPreview();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
